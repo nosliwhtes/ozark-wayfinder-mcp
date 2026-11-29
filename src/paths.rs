@@ -150,13 +150,18 @@ pub fn vault_identity(vault: &Path) -> String {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
+        // `volume_serial_number`/`file_index` are still nightly-gated; length plus
+        // creation time is a stable-enough identity for swap detection here.
         match std::fs::metadata(vault) {
-            Ok(meta) => format!(
-                "{}:{}",
-                meta.volume_serial_number().unwrap_or(0),
-                meta.file_index().unwrap_or(0)
-            ),
+            Ok(meta) => {
+                let created = meta
+                    .created()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!("{}:{}", meta.len(), created)
+            }
             Err(_) => "unknown".into(),
         }
     }
