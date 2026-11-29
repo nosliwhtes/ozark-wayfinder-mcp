@@ -60,10 +60,12 @@ jobs:
       - name: Smoke run
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
+          set -euo pipefail
           B=target/${{ matrix.target }}/release/wayfinder
-          $B --version || echo "version exit $?"
-          HOME=$(mktemp -d) $B doctor || echo "doctor exit $?"
-          RUST_BACKTRACE=1 target/${{ matrix.target }}/debug/deps/ozark_wayfinder_mcp-* --test-threads=1 --nocapture || echo "testbin exit $?"
+          $B --version
+          HOME=$(mktemp -d) $B doctor
+          TESTBIN=$(ls target/${{ matrix.target }}/debug/deps/ozark_wayfinder_mcp-* | head -1)
+          RUST_BACKTRACE=1 "$TESTBIN" --test-threads=1 --nocapture
 
       - name: Package (unix)
         if: runner.os != 'Windows'
