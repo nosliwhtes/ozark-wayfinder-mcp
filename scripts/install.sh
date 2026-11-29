@@ -11,11 +11,14 @@ VERSION="${WAYFINDER_VERSION:-latest}"
 WITH_QMD=0
 NO_CLIENTS=0
 
+say() { printf '%s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --with-qmd) WITH_QMD=1 ;;
     --no-clients) NO_CLIENTS=1 ;;
-    --vault) shift; VAULT="${1:-$VAULT}" ;;
+    --vault) shift; [ "$#" -gt 0 ] || die "--vault needs a path"; VAULT="$1" ;;
     -h|--help)
       cat <<EOF
 Usage: install.sh [--with-qmd] [--no-clients] [--vault PATH]
@@ -89,14 +92,19 @@ if [ "$NO_CLIENTS" -eq 0 ]; then
     *) CLAUDE_CFG="$HOME/.config/Claude/claude_desktop_config.json" ;;
   esac
   if [ -d "$(dirname "$CLAUDE_CFG")" ]; then
-    python3 - "$CLAUDE_CFG" "$BIN_PATH" <<'PY' || say "could not merge Claude config; add the printed JSON manually"
+    if command -v python3 >/dev/null; then
+      python3 - "$CLAUDE_CFG" "$BIN_PATH" <<'PY' || say "could not merge Claude config; add the printed JSON manually"
 import json, sys, pathlib
 path, binary = pathlib.Path(sys.argv[1]), sys.argv[2]
 data = json.loads(path.read_text()) if path.exists() else {}
 data.setdefault("mcpServers", {})["ozark-wayfinder"] = {"command": binary, "args": ["serve"]}
 path.write_text(json.dumps(data, indent=2) + "\n")
 PY
-    say "wired Claude Desktop: $CLAUDE_CFG"
+      say "wired Claude Desktop: $CLAUDE_CFG"
+    else
+      say "Claude Desktop detected; add this to $CLAUDE_CFG:"
+      printf '  "ozark-wayfinder": {"command": "%s", "args": ["serve"]}\n' "$BIN_PATH"
+    fi
   fi
 fi
 
