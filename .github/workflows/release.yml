@@ -46,11 +46,13 @@ jobs:
             echo "CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
             echo "AR_aarch64_unknown_linux_musl=aarch64-linux-gnu-ar" >> "$GITHUB_ENV"
           fi
-          echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static" >> "$GITHUB_ENV"
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Assert static Linux binary
         if: endsWith(matrix.target, '-musl')
-        run: file "target/${{ matrix.target }}/release/wayfinder" | grep -q "statically linked"
+        run: |
+          file "target/${{ matrix.target }}/release/wayfinder"
+          file "target/${{ matrix.target }}/release/wayfinder" | grep -q "statically linked"
       - run: cargo test --locked
         if: matrix.target == 'x86_64-unknown-linux-musl'
       - name: Package (unix)
