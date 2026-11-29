@@ -36,18 +36,22 @@ jobs:
         if: endsWith(matrix.target, '-musl')
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
-          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
-            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc" >> "$GITHUB_ENV"
-            echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
-            echo "AR_x86_64_unknown_linux_musl=ar" >> "$GITHUB_ENV"
-          else
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-            echo "CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-            echo "AR_aarch64_unknown_linux_musl=aarch64-linux-gnu-ar" >> "$GITHUB_ENV"
-          fi
-          echo "RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static -C link-arg=-no-pie" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+          sudo apt-get install -y musl-tools
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - uses: mlugg/setup-zig@v2
+        if: endsWith(matrix.target, '-musl')
+        with:
+          version: 0.13.0
+      - if: endsWith(matrix.target, '-musl')
+        run: pip install cargo-zigbuild
+      - if: endsWith(matrix.target, '-musl')
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
+      - if: ${{ !endsWith(matrix.target, '-musl') }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - if: ${{ !endsWith(matrix.target, '-musl') }}
+        run: cargo test --locked --target ${{ matrix.target }}
+      - if: endsWith(matrix.target, '-musl')
+        run: cargo zigbuild --locked --target ${{ matrix.target }}
       - name: Assert static Linux binary
         if: endsWith(matrix.target, '-musl')
         run: |
@@ -60,8 +64,7 @@ jobs:
           $B --version || echo "version exit $?"
           HOME=$(mktemp -d) $B doctor || echo "doctor exit $?"
           RUST_BACKTRACE=1 target/${{ matrix.target }}/debug/deps/ozark_wayfinder_mcp-* --test-threads=1 --nocapture || echo "testbin exit $?"
-      - run: cargo test --locked --target ${{ matrix.target }}
-        if: matrix.target == 'x86_64-unknown-linux-musl'
+
       - name: Package (unix)
         if: runner.os != 'Windows'
         run: |
