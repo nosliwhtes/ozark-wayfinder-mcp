@@ -53,6 +53,13 @@ jobs:
         run: |
           file "target/${{ matrix.target }}/release/wayfinder"
           file "target/${{ matrix.target }}/release/wayfinder" | grep -q "statically linked"
+      - name: Smoke run
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          B=target/${{ matrix.target }}/release/wayfinder
+          $B --version || echo "version exit $?"
+          HOME=$(mktemp -d) $B doctor || echo "doctor exit $?"
+          RUST_BACKTRACE=1 target/${{ matrix.target }}/debug/deps/ozark_wayfinder_mcp-* --test-threads=1 --nocapture || echo "testbin exit $?"
       - run: cargo test --locked --target ${{ matrix.target }}
         if: matrix.target == 'x86_64-unknown-linux-musl'
       - name: Package (unix)
