@@ -47,6 +47,11 @@ fn references(
             results.push(row);
         }
     }
+    if settings.enable_episodes {
+        if let Some(db) = &settings.episodes_db {
+            results.extend(crate::episodes::recall(db, trimmed, limit)?);
+        }
+    }
     let rank = |tier: &str| match tier {
         "curated" => 0,
         "unclassified" => 1,
@@ -85,6 +90,10 @@ fn references(
     let mut backends = Map::new();
     backends.insert("markdown".into(), Value::Object(status_out));
     backends.insert("qmd".into(), json!({"status": "disabled"}));
+    backends.insert(
+        "episodic".into(),
+        json!({"status": if settings.enable_episodes && settings.episodes_db.is_some() { "live" } else { "disabled" }}),
+    );
     backends.insert(
         "mnemosyne".into(),
         json!({"status": if settings.enable_mnemosyne { "disabled" } else { "disabled" }}),
@@ -305,4 +314,48 @@ pub fn digest_of(bytes: &[u8]) -> String {
 
 pub fn path_exists(vault: &Path, relative: &str) -> bool {
     vault.join(relative).exists()
+}
+
+pub fn remember(settings: &Settings, arguments: &Map<String, Value>) -> Result<Value> {
+    let db = settings
+        .episodes_db
+        .as_ref()
+        .filter(|_| settings.enable_episodes)
+        .ok_or_else(|| WfError::InvalidInput("episodic memory is disabled".into()))?;
+    let text = arguments
+        .get("text")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| WfError::InvalidInput("text is required".into()))?;
+    let kind = arguments.get("kind").and_then(|v| v.as_str()).unwrap_or("fact");
+    let importance = arguments.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.5);
+    let source = arguments.get("source").and_then(|v| v.as_str()).unwrap_or("");
+    crate::episodes::remember(db, text, kind, importance, source)
+}
+
+pub fn memory_recall(settings: &Settings, arguments: &Map<String, Value>) -> Result<Value> {
+    let db = settings
+        .episodes_db
+        .as_ref()
+        .filter(|_| settings.enable_episodes)
+        .ok_or_else(|| WfError::InvalidInput("episodic memory is disabled".into()))?;
+    let query = arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| WfError::InvalidInput("query is required".into()))?;
+    let limit = arguments.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+    let matches = crate::episodes::recall(db, query, limit.min(50))?;
+    Ok(json!({"query": query, "count": matches.len(), "matches": matches}))
+}
+
+pub fn forget(settings: &Settings, arguments: &Map<String, Value>) -> Result<Value> {
+    let db = settings
+        .episodes_db
+        .as_ref()
+        .filter(|_| settings.enable_episodes)
+        .ok_or_else(|| WfError::InvalidInput("episodic memory is disabled".into()))?;
+    let id = arguments
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| WfError::InvalidInput("id is required".into()))?;
+    crate::episodes::forget(db, id)
 }

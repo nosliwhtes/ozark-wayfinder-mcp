@@ -23,6 +23,10 @@ pub struct Settings {
     #[serde(default)]
     pub allow_unlinked_records: bool,
     #[serde(default)]
+    pub enable_episodes: bool,
+    #[serde(default)]
+    pub episodes_db: Option<PathBuf>,
+    #[serde(default)]
     pub enable_checkpoint: bool,
     #[serde(default)]
     pub checkpoint_profile_id: String,
@@ -73,6 +77,8 @@ impl Default for Settings {
             read_roots: Vec::new(),
             excluded_roots: default_excluded(),
             allow_unlinked_records: false,
+            enable_episodes: false,
+            episodes_db: None,
             enable_checkpoint: false,
             checkpoint_profile_id: String::new(),
             max_files: DEFAULT_MAX_FILES,

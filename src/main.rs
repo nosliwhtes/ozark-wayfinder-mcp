@@ -1,7 +1,7 @@
 //! Ozark Wayfinder — local, cited recall over your own Markdown as an MCP server.
 
 use ozark_wayfinder_mcp::error::{Result, WfError};
-use ozark_wayfinder_mcp::{health, mcp, settings};
+use ozark_wayfinder_mcp::{health, librarian, mcp, obsidian, scaffold, settings, setup};
 use settings::Settings;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +11,17 @@ wayfinder — local, cited recall over your Markdown (MCP stdio server)
 
 USAGE:
   wayfinder serve [--config PATH]     Run the MCP server on stdin/stdout
-  wayfinder init [--vault PATH]       Create config, vault skeleton and client snippets
+  wayfinder init [--vault PATH] [--user NAME] [--minimal]
+                 [--qmd|--no-qmd] [--obsidian|--no-obsidian] [--schedule|--no-schedule]
+                                      Create config, Obsidian vault, qmd index, weekly
+                                      librarian timer and client snippets
+  wayfinder setup [--vault PATH] [--qmd] [--obsidian] [--no-schedule]
+                                      Add optional layers to an existing vault (all on by default)
+  wayfinder librarian [--vault PATH] [--dry-run] [--json]
+                                      Index audit pass: missing indexes, untyped notes,
+                                      stale inbox, broken links, today's daily note
+  wayfinder refresh [--vault PATH]    Librarian pass, then re-embed the vault index
+                                      (this is what the weekly timer runs)
   wayfinder doctor [--json]           Check config, scope, clients and optional backends
   wayfinder deps [--install]          Check required and optional dependencies
   wayfinder print-config              Print MCP client configuration for this machine
@@ -35,13 +45,28 @@ fn run() -> Result<()> {
     let mut vault: Option<PathBuf> = None;
     let mut json_out = false;
     let mut install = false;
+    let mut owner: Option<String> = None;
+    let mut minimal = false;
     let mut rest = Vec::new();
+    let mut want_qmd: Option<bool> = None;
+    let mut want_obsidian: Option<bool> = None;
+    let mut want_schedule: Option<bool> = None;
+    let mut dry_run = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => config = args.next().map(PathBuf::from),
             "--vault" => vault = args.next().map(PathBuf::from),
             "--json" => json_out = true,
             "--install" => install = true,
+            "--user" | "--owner" => owner = args.next(),
+            "--minimal" => minimal = true,
+            "--qmd" => want_qmd = Some(true),
+            "--no-qmd" => want_qmd = Some(false),
+            "--obsidian" => want_obsidian = Some(true),
+            "--no-obsidian" => want_obsidian = Some(false),
+            "--schedule" => want_schedule = Some(true),
+            "--no-schedule" => want_schedule = Some(false),
+            "--dry-run" => dry_run = true,
             "-h" | "--help" => {
                 print!("{USAGE}");
                 return Ok(());
@@ -52,6 +77,11 @@ fn run() -> Result<()> {
     if let Some(extra) = rest.first() {
         return Err(WfError::InvalidInput(format!("unexpected argument: {extra}")));
     }
+    let layers = Layers {
+        qmd: want_qmd.unwrap_or(!minimal),
+        obsidian: want_obsidian.unwrap_or(!minimal),
+        schedule: want_schedule.unwrap_or(!minimal),
+    };
     let config_path = config.clone().unwrap_or_else(settings::config_path);
 
     match command.as_str() {
@@ -65,11 +95,53 @@ fn run() -> Result<()> {
             mcp::serve(&settings).map_err(WfError::Io)
         }
         "init" => {
-            let (settings, path) = init(vault, &config_path)?;
+            let (settings, path) = init(vault, owner.as_deref(), minimal, &config_path, layers)?;
             println!("config: {}", path.display());
             println!("vault:  {}", settings.vault_root.display());
+            apply_layers(&settings.vault_root, layers);
             print_config(&path);
             print_deps_summary();
+            Ok(())
+        }
+        "setup" => {
+            let (settings, path) = init(vault, owner.as_deref(), minimal, &config_path, layers)?;
+            println!("config: {}", path.display());
+            println!("vault:  {}", settings.vault_root.display());
+            apply_layers(&settings.vault_root, layers);
+            print_deps_summary();
+            Ok(())
+        }
+        "librarian" => {
+            let root = vault
+                .map(|path| path.canonicalize().map_err(WfError::Io))
+                .transpose()?
+                .unwrap_or_else(|| settings::config_path().parent().map(|p| p.join("vault")).unwrap_or_default());
+            let root = if root.is_dir() { root } else { settings::load_from(&config_path)?.vault_root };
+            let summary = librarian::run(&root, dry_run)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+            } else {
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+                if !dry_run {
+                    println!("\nreport: {}", root.join("00 - Inbox/Librarian Report.md").display());
+                }
+            }
+            Ok(())
+        }
+        "refresh" => {
+            let root = vault
+                .map(|path| path.canonicalize().map_err(WfError::Io))
+                .transpose()?
+                .unwrap_or_else(|| settings::config_path().parent().map(|p| p.join("vault")).unwrap_or_default());
+            let root = if root.is_dir() { root } else { settings::load_from(&config_path)?.vault_root };
+            let summary = librarian::run(&root, false)?;
+            println!("librarian: {} findings, report written", summary["findings"].as_u64().unwrap_or(0));
+            let indexed = setup::ensure_qmd(&root);
+            println!(
+                "index: {}{}",
+                indexed["status"].as_str().unwrap_or("unknown"),
+                indexed["collection"].as_str().map(|c| format!(" ({c})")).unwrap_or_default()
+            );
             Ok(())
         }
         "doctor" => doctor(&config_path, json_out),
@@ -102,36 +174,105 @@ fn resolve_vault(vault: Option<PathBuf>) -> Result<PathBuf> {
     absolute.canonicalize().map_err(WfError::Io)
 }
 
-fn init(vault: Option<PathBuf>, config_path: &Path) -> Result<(Settings, PathBuf)> {
+#[derive(Clone, Copy)]
+struct Layers {
+    qmd: bool,
+    obsidian: bool,
+    schedule: bool,
+}
+
+fn apply_layers(root: &Path, layers: Layers) {
+    if layers.obsidian {
+        if setup::obsidian_present() {
+            println!("obsidian: already installed");
+        } else {
+            let result = setup::install_obsidian();
+            println!(
+                "obsidian: {} ({})",
+                result["status"].as_str().unwrap_or("unknown"),
+                result["via"].as_str().or_else(|| result["detail"].as_str()).unwrap_or("")
+            );
+        }
+    }
+    if layers.qmd {
+        println!("qmd: indexing (first run can take a minute)...");
+        let result = setup::ensure_qmd(root);
+        println!(
+            "qmd: {}{}",
+            result["status"].as_str().unwrap_or("unknown"),
+            result["detail"]
+                .as_str()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default()
+        );
+    }
+    if layers.schedule {
+        let Ok(binary) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
+            println!("schedule: skipped (binary path unknown)");
+            return;
+        };
+        match setup::schedule(&binary, root) {
+            Ok(result) => println!(
+                "schedule: {} via {}{}",
+                result["status"].as_str().unwrap_or("unknown"),
+                result["via"].as_str().unwrap_or("?"),
+                result["when"].as_str().map(|w| format!(" ({w})")).unwrap_or_default()
+            ),
+            Err(error) => println!("schedule: failed ({error})"),
+        }
+    }
+}
+
+fn init(
+    vault: Option<PathBuf>,
+    owner: Option<&str>,
+    minimal: bool,
+    config_path: &Path,
+    _layers: Layers,
+) -> Result<(Settings, PathBuf)> {
     if config_path.exists() {
         eprintln!("config exists; rewriting {}", config_path.display());
     }
     let root = resolve_vault(vault)?;
-    for dir in [
-        "curated",
-        "imports",
-        "sources",
-        "restricted",
-        "private",
-        "inbox",
-    ] {
+    for dir in ["restricted", "private"] {
         std::fs::create_dir_all(root.join(dir))?;
     }
-    let readme = root.join("README.md");
-    if !readme.exists() {
-        std::fs::write(
-            &readme,
-            "# Wayfinder vault\n\n\
-             `curated/` is ranked first and treated as authoritative.\n\
-             `imports/` and `sources/` are bulk material, ranked after curated notes.\n\
-             `restricted/` and `private/` are excluded from every search.\n\n\
-             Put Markdown notes in `curated/` and run `wayfinder doctor`.\n",
-        )?;
+    obsidian::ensure_vault(&root)?;
+    let owner = owner
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| "you".into())
+        });
+    if !minimal {
+        for path in scaffold::create_stack(&root, &owner)? {
+            println!("created {path}");
+        }
+    } else {
+        for dir in ["curated", "imports"] {
+            std::fs::create_dir_all(root.join(dir))?;
+        }
     }
     let mut settings = Settings {
         vault_root: root.clone(),
         ..Settings::default()
     };
+    if !minimal {
+        settings.curated_roots = ["entities", "concepts", "comparisons", "syntheses", "Resources", "curated"]
+            .map(str::to_string)
+            .to_vec();
+        settings.imported_roots = vec!["sources".into(), "imports".into()];
+    }
+    settings.enable_episodes = true;
+    settings.episodes_db = Some(
+        config_path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("episodes.db"),
+    );
     settings.enable_checkpoint = true;
     settings.checkpoint_profile_id = hostname();
     settings.qmd_workspace = detect_qmd_workspace();

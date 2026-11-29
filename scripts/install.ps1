@@ -2,7 +2,7 @@
 # Installs the binary, creates a vault + config, and wires MCP clients.
 # Core server needs nothing else. Optional qmd (semantic search) via -WithQmd.
 param(
-    [string] $Vault = "$env:USERPROFILE\.wayfinder\vault",
+    [string] $Vault = "$env:USERPROFILE\Wayfinder",
     [switch] $WithQmd,
     [switch] $NoClients
 )
@@ -28,17 +28,28 @@ $Url = if ($env:WAYFINDER_URL) {
 
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 $Tmp = New-Item -ItemType Directory -Force -Path (Join-Path $env:TEMP ("wayfinder-" + [guid]::NewGuid()))
+$Exe = $null
 try {
     Write-Host "downloading wayfinder ($Arch)..."
     $Zip = Join-Path $Tmp "wayfinder.zip"
-    Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
-    Expand-Archive -Path $Zip -DestinationPath $Tmp -Force
-    Copy-Item -Path (Join-Path $Tmp "wayfinder.exe") -Destination (Join-Path $BinDir "wayfinder.exe") -Force
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
+        Expand-Archive -Path $Zip -DestinationPath $Tmp -Force
+        Copy-Item -Path (Join-Path $Tmp "wayfinder.exe") -Destination (Join-Path $BinDir "wayfinder.exe") -Force
+        $Exe = Join-Path $BinDir "wayfinder.exe"
+    } catch {
+        if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "download failed and cargo is not installed: $Url" }
+        Write-Host "download failed; building from source with cargo..."
+        $src = Split-Path -Parent $PSScriptRoot
+        Push-Location $src
+        try { cargo build --release --locked; if ($LASTEXITCODE -ne 0) { throw "cargo build failed" } } finally { Pop-Location }
+        Copy-Item -Path (Join-Path $src "target\release\wayfinder.exe") -Destination (Join-Path $BinDir "wayfinder.exe") -Force
+        $Exe = Join-Path $BinDir "wayfinder.exe"
+    }
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }
 
-$Exe = Join-Path $BinDir "wayfinder.exe"
 & $Exe version
 
 Write-Host "creating vault at $Vault"

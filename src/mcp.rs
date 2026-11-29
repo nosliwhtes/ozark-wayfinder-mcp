@@ -68,6 +68,44 @@ pub fn tool_list() -> Value {
             }
         },
         {
+            "name": "remember",
+            "description": "Store one durable short fact (decision, preference, correction, fact) with importance 0.0-1.0 in local episodic memory. Use when something would otherwise be lost between sessions.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "text": schema_string("The fact, one or two sentences, max 4000 characters."),
+                    "kind": {"type": "string", "enum": ["decision", "preference", "correction", "fact"], "default": "fact"},
+                    "importance": {"type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.5},
+                    "source": schema_string("Where it came from (note path, session, person).")
+                },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": "memory_recall",
+            "description": "Search episodic memory by words. Weaker evidence than a vault note; prefer recall when the vault may hold it.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "query": schema_string("Search words."),
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "forget",
+            "description": "Expire one episodic memory by id after its replacement is stored.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {"id": schema_string("Memory id, e.g. 1a2b3c4d5e6f.")},
+                "required": ["id"]
+            }
+        },
+        {
             "name": "health",
             "description": "Point-in-time health of vault scope, limits and optional backends. Never indexes or runs a backend.",
             "inputSchema": {"type": "object", "additionalProperties": false, "properties": {}}
@@ -80,6 +118,9 @@ fn call_tool(settings: &Settings, name: &str, arguments: &Map<String, Value>) ->
         "recall" => tools::recall(settings, arguments),
         "open_passage" => tools::open_passage(settings, arguments),
         "checkpoint" => tools::checkpoint(settings, arguments),
+        "remember" => tools::remember(settings, arguments),
+        "memory_recall" => tools::memory_recall(settings, arguments),
+        "forget" => tools::forget(settings, arguments),
         "health" => health::health(settings),
         other => Err(WfError::InvalidInput(format!("unknown tool: {other}"))),
     }
@@ -141,6 +182,7 @@ pub fn handle_line(settings: &Settings, line: &str) -> Option<Value> {
                 json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
+                    "instructions": "Second-brain vault over MCP. Read VAULT-INDEX.md, AGENT-RETRIEVAL.md and AGENT-RULES.md in the vault first. Call recall before answering from memory, open_passage before quoting, and checkpoint durable changes to the owning note, today's daily note and episodic memory.",
                     "serverInfo": {
                         "name": "ozark-wayfinder",
                         "version": env!("CARGO_PKG_VERSION")

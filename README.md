@@ -29,7 +29,7 @@ Both installers: download the release binary for your platform, create a starter
 
 ## Use
 
-Put Markdown in the vault (`~/.wayfinder/vault/curated` by default), restart the app, then ask it something your notes answer. The model calls `recall` and gets citations back.
+Put Markdown in the vault (`~/Wayfinder/curated` by default), restart the app, then ask it something your notes answer. The model calls `recall` and gets citations back.
 
 ```sh
 wayfinder doctor          # config, vault counts, backend status
@@ -46,7 +46,7 @@ Tools exposed: `recall`, `open_passage` (re-read a passage and detect a changed 
 `wayfinder init` writes `~/.config/ozark-wayfinder/config.toml` (macOS: `~/Library/Application Support/ozark-wayfinder/config.toml`, Windows: `%APPDATA%\ozark-wayfinder\config.toml`). Override the path with `WAYFINDER_CONFIG`.
 
 ```toml
-vault_root = "/home/you/.wayfinder/vault"
+vault_root = "/home/you/Wayfinder"
 curated_roots = ["curated"]
 imported_roots = ["imports", "sources"]
 excluded_roots = ["restricted", "private"]

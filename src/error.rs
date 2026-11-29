@@ -74,4 +74,10 @@ impl From<std::io::Error> for WfError {
     }
 }
 
+impl From<rusqlite::Error> for WfError {
+    fn from(e: rusqlite::Error) -> Self {
+        WfError::Filesystem(e.to_string())
+    }
+}
+
 pub type Result<T> = std::result::Result<T, WfError>;

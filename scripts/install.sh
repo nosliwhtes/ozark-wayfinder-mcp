@@ -6,7 +6,7 @@ set -euo pipefail
 
 REPO="nosliwhtes/ozark-wayfinder-mcp"
 BIN_DIR="${WAYFINDER_BIN_DIR:-$HOME/.local/bin}"
-VAULT="${WAYFINDER_VAULT:-$HOME/.wayfinder/vault}"
+VAULT="${WAYFINDER_VAULT:-$HOME/Wayfinder}"
 VERSION="${WAYFINDER_VERSION:-latest}"
 WITH_QMD=0
 NO_CLIENTS=0
@@ -58,9 +58,22 @@ fi
 say "downloading wayfinder ($TARGET)..."
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-curl -fsSL "$URL" -o "$TMP/wayfinder.tar.gz" || die "download failed: $URL"
-tar -xzf "$TMP/wayfinder.tar.gz" -C "$TMP"
-install -m 0755 "$TMP/wayfinder" "$BIN_DIR/wayfinder"
+BINARY="$TMP/wayfinder"
+if ! curl -fsSL "$URL" -o "$TMP/wayfinder.tar.gz"; then
+  command -v cargo >/dev/null || die "download failed and cargo is not installed: $URL"
+  say "download failed; building from source with cargo..."
+  SRC="$TMP/src"
+  if [ -f "$(dirname "$0")/../Cargo.toml" ]; then
+    cp -R "$(cd "$(dirname "$0")/.." && pwd)" "$SRC"
+  else
+    git clone --depth 1 "https://github.com/$REPO" "$SRC" || die "clone failed"
+  fi
+  ( cd "$SRC" && cargo build --release --locked ) || die "cargo build failed"
+  BINARY="$SRC/target/release/wayfinder"
+else
+  tar -xzf "$TMP/wayfinder.tar.gz" -C "$TMP" || die "archive is corrupt"
+fi
+install -m 0755 "$BINARY" "$BIN_DIR/wayfinder"
 "$BIN_DIR/wayfinder" version
 
 say "creating vault at $VAULT"
