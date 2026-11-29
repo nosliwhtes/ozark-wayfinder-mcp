@@ -1,12 +1,14 @@
 # Ozark Wayfinder installer — Windows (PowerShell 5+)
 # Installs the binary, creates a vault + config, and wires MCP clients.
-# Core server needs nothing else. Optional qmd (semantic search) via -WithQmd.
+# Core server needs nothing else. qmd (semantic search) is installed by default; -NoQmd skips it.
 param(
     [string] $Vault = "$env:USERPROFILE\Wayfinder",
     [switch] $WithQmd,
+    [switch] $NoQmd,
     [switch] $NoClients
 )
 $ErrorActionPreference = "Stop"
+$WantQmd = -not $NoQmd
 
 $Repo = "nosliwhtes/ozark-wayfinder-mcp"
 $BinDir = if ($env:WAYFINDER_BIN_DIR) { $env:WAYFINDER_BIN_DIR } else { "$env:LOCALAPPDATA\wayfinder" }
@@ -52,8 +54,62 @@ try {
 
 & $Exe version
 
+function Test-NodeOk {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) { return $false }
+    try {
+        $v = "$(& node -p "process.versions.node" 2>$null)".Trim()
+        $parts = $v.Split('.')
+        $major = [int]$parts[0]; $minor = [int]$parts[1]
+        return ($major -gt 20 -or ($major -eq 20 -and $minor -ge 17))
+    } catch { return $false }
+}
+
+if ($WantQmd) {
+    if ((Get-Command qmd -ErrorAction SilentlyContinue) -and (Test-NodeOk)) {
+        Write-Host "qmd already installed"
+    } else {
+        if (-not (Test-NodeOk)) {
+            # Private Node in %LOCALAPPDATA%\node — no admin needed. winget is only a fallback.
+            $ver = "v22.14.0"
+            $dest = Join-Path $env:LOCALAPPDATA "node"
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            $archive = Join-Path $dest "node.zip"
+            Write-Host "installing private Node $ver to $dest (no admin)..."
+            try {
+                Invoke-WebRequest -Uri "https://nodejs.org/dist/$ver/node-$ver-win-x64.zip" -OutFile $archive -UseBasicParsing
+                tar -xf $archive -C $dest --strip-components=1
+                Remove-Item $archive -Force -ErrorAction SilentlyContinue
+                $env:Path = "$dest;$env:Path"
+                $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+                if ($userPath -notlike "*$dest*") {
+                    [Environment]::SetEnvironmentVariable("Path", "$userPath;$dest", "User")
+                }
+            } catch {
+                if (Get-Command winget -ErrorAction SilentlyContinue) {
+                    Write-Host "download failed; installing Node.js LTS via winget..."
+                    winget install --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements --silent
+                    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+                }
+            }
+        }
+        if ((Test-NodeOk) -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+            Write-Host "installing qmd via npm (user prefix)..."
+            if ($env:Path -notlike "*$BinDir*") { $env:Path = "$BinDir;$env:Path" }
+            npm install -g @tobilu/qmd --prefix $BinDir
+            if (Get-Command qmd -ErrorAction SilentlyContinue) {
+                Write-Host "qmd $(qmd --version) installed"
+            } else {
+                Write-Host "qmd install failed; rerun: npm install -g @tobilu/qmd --prefix `"$BinDir`""
+            }
+        } else {
+            Write-Host "qmd skipped: Node 20.17+ unavailable. Install Node from nodejs.org, then: npm install -g @tobilu/qmd --prefix `"$BinDir`""
+        }
+    }
+}
+
 Write-Host "creating vault at $Vault"
-& $Exe init --vault $Vault | Out-Null
+& $Exe init --vault $Vault 2>&1 | Where-Object { $_ -match '^(qmd|obsidian|schedule): ' } | ForEach-Object { Write-Host $_ }
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($UserPath -notlike "*$BinDir*") {
@@ -91,26 +147,8 @@ if (-not $NoClients) {
     }
 }
 
-if ($WithQmd) {
-    if (Get-Command qmd -ErrorAction SilentlyContinue) {
-        Write-Host "qmd already installed"
-    } else {
-        if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-            if (Get-Command winget -ErrorAction SilentlyContinue) {
-                Write-Host "installing Node.js LTS via winget..."
-                winget install --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements --silent
-                $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
-            } else {
-                Write-Host "qmd skipped: install Node 18+ from nodejs.org, then: npm install -g @tobilu/qmd"
-                return
-            }
-        }
-        Write-Host "installing qmd via npm..."
-        npm install -g @tobilu/qmd
-    }
-}
-
 Write-Host ""
 Write-Host "done. restart ChatGPT desktop (or Claude) to load the server."
+Write-Host "open your vault: `"$Exe`" open"
 Write-Host "check it: `"$Exe`" doctor"
-Write-Host "put Markdown in $Vault\curated\"
+Write-Host "put Markdown in $Vault\00 - Inbox\ (or anywhere in the vault)"

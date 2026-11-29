@@ -80,8 +80,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: wayfinder-${{ matrix.target }}.tar.gz
+      - name: Upload unix installer
+        if: startsWith(github.ref, 'refs/tags/') && matrix.target == 'x86_64-unknown-linux-musl'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: scripts/install.sh
       - name: Upload windows asset
         if: startsWith(github.ref, 'refs/tags/') && runner.os == 'Windows'
         uses: softprops/action-gh-release@v2
         with:
           files: wayfinder-${{ matrix.target }}.zip
+      - name: Upload windows installer
+        if: startsWith(github.ref, 'refs/tags/') && matrix.target == 'x86_64-pc-windows-msvc'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: scripts/install.ps1

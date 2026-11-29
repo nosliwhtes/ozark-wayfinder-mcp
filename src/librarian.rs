@@ -124,7 +124,11 @@ pub fn run(root: &Path, dry: bool) -> Result<Value> {
     if missing_daily && !dry {
         let template = root.join("01 - Daily Notes/Daily Note Template.md");
         let body = std::fs::read_to_string(template).unwrap_or_else(|_| format!("# {today}\n\n"));
-        std::fs::write(root.join(&daily), body.replace("{{DATE}}", &today))?;
+        std::fs::write(
+            root.join(&daily),
+            body.replace("{{DATE}}", &today)
+                .replace("HH:MM", &chrono::Local::now().format("%H:%M").to_string()),
+        )?;
     }
     if !dry {
         obsidian::ensure_vault(root)?;

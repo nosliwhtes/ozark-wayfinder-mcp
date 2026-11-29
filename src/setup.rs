@@ -28,10 +28,94 @@ fn run(bin: &Path, args: &[&str], cwd: Option<&Path>) -> std::io::Result<std::pr
     command.output()
 }
 
-/// Install Node when it is missing, using whichever package manager exists.
-fn ensure_node() -> Result<Option<PathBuf>> {
-    if let Some(npm) = which("npm") {
-        return Ok(Some(npm));
+/// Minimum Node that qmd's engine field accepts (`^20.17.0 || >=22.9.0`).
+fn node_ok() -> bool {
+    let Some(node) = which("node") else { return false };
+    let Ok(output) = run(&node, &["-p", "process.versions.node"], None) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let mut parts = version.split('.');
+    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    major > 20 || (major == 20 && minor >= 17)
+}
+
+fn local_bin() -> Option<PathBuf> {
+    let dir = dirs::home_dir()?.join(".local/bin");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+fn prepend_path(dir: &Path) {
+    let mut parts = vec![dir.to_path_buf()];
+    if let Some(existing) = std::env::var_os("PATH") {
+        parts.extend(std::env::split_paths(&existing));
+    }
+    if let Ok(joined) = std::env::join_paths(parts) {
+        std::env::set_var("PATH", joined);
+    }
+}
+
+/// Fetch an official Node tarball into ~/.local/node — works without sudo and
+/// without a package manager when Node is missing or too old for qmd.
+#[cfg(unix)]
+fn install_node_tarball() -> std::io::Result<()> {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let platform = match (os, arch) {
+        ("linux", "x86_64") => "linux-x64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("macos", "x86_64") => "darwin-x64",
+        ("macos", "aarch64") => "darwin-arm64",
+        _ => return Err(std::io::Error::other("no Node tarball for this platform")),
+    };
+    let version = "v22.14.0";
+    let home = dirs::home_dir().ok_or_else(|| std::io::Error::other("no home directory"))?;
+    let target = home.join(".local/node");
+    std::fs::create_dir_all(&target)?;
+    let archive = home.join(format!(".local/node-{version}-{platform}.tar.gz"));
+    let url = format!("https://nodejs.org/dist/{version}/node-{version}-{platform}.tar.gz");
+    let fetched = run(Path::new("curl"), &["-fsSL", "-o", &archive.display().to_string(), &url], None)?;
+    if !fetched.status.success() {
+        return Err(std::io::Error::other("curl could not download Node"));
+    }
+    let unpacked = run(
+        Path::new("tar"),
+        &["-xzf", &archive.display().to_string(), "-C", &target.display().to_string(), "--strip-components=1"],
+        None,
+    )?;
+    if !unpacked.status.success() {
+        return Err(std::io::Error::other("tar could not unpack Node"));
+    }
+    let _ = std::fs::remove_file(&archive);
+    if let Some(bin) = local_bin() {
+        for name in ["node", "npm", "npx"] {
+            let _ = std::fs::remove_file(bin.join(name));
+            let _ = std::os::unix::fs::symlink(target.join("bin").join(name), bin.join(name));
+        }
+        prepend_path(&bin);
+    }
+    Ok(())
+}
+
+/// Install Node when it is missing or too old, preferring a private tarball so
+/// no sudo prompt appears; package managers are the fallback (plus winget on
+/// Windows, which installs per-user).
+fn ensure_node() -> Option<PathBuf> {
+    if node_ok() {
+        return which("npm");
+    }
+    #[cfg(unix)]
+    if install_node_tarball().is_ok() && node_ok() {
+        return which("npm");
+    }
+    #[cfg(windows)]
+    if install_node_zip().is_ok() && node_ok() {
+        return which("npm");
     }
     let attempt = if let Some(brew) = which("brew") {
         Some((brew, vec!["install", "node"]))
@@ -50,7 +134,7 @@ fn ensure_node() -> Result<Option<PathBuf>> {
         {
             prefix.push("sudo".into());
         } else {
-            return Ok(None);
+            return None;
         }
         let mut args: Vec<String> = prefix;
         args.push(apt.display().to_string());
@@ -60,14 +144,59 @@ fn ensure_node() -> Result<Option<PathBuf>> {
             let borrowed: Vec<&str> = rest.iter().map(String::as_str).collect();
             let _ = run(Path::new(&exec), &borrowed, None);
         }
-        return Ok(which("npm"));
+        return if node_ok() { which("npm") } else { None };
     } else {
         None
     };
     if let Some((bin, args)) = attempt {
         let _ = run(&bin, &args, None);
     }
-    Ok(which("npm"))
+    if node_ok() { which("npm") } else { None }
+}
+
+/// Windows equivalent: unzip official Node into %LOCALAPPDATA%\node, put it on
+/// this process's PATH and persist it to the user PATH (no admin rights).
+#[cfg(windows)]
+fn install_node_zip() -> std::io::Result<()> {
+    let version = "v22.14.0";
+    let target = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("no LOCALAPPDATA"))?
+        .join("node");
+    std::fs::create_dir_all(&target)?;
+    let archive = target.join("node.zip");
+    let url = format!("https://nodejs.org/dist/{version}/node-{version}-win-x64.zip");
+    let fetched = run(Path::new("curl"), &["-fsSL", "-o", &archive.display().to_string(), &url], None)?;
+    if !fetched.status.success() {
+        return Err(std::io::Error::other("curl could not download Node"));
+    }
+    let unpacked = run(
+        Path::new("tar"),
+        &["-xf", &archive.display().to_string(), "-C", &target.display().to_string(), "--strip-components=1"],
+        None,
+    )?;
+    if !unpacked.status.success() {
+        return Err(std::io::Error::other("tar could not unpack Node"));
+    }
+    let _ = std::fs::remove_file(&archive);
+    prepend_path(&target);
+    if let Some(path) = std::env::var_os("PATH") {
+        let value = path.to_string_lossy().replace('\'', "''");
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("[Environment]::SetEnvironmentVariable('Path','{value}','User')"),
+            ])
+            .output();
+    }
+    Ok(())
+}
+
+fn qmd_works(path: &Path) -> bool {
+    run(path, &["--version"], None)
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 fn slug(text: &str) -> String {
@@ -81,24 +210,84 @@ fn slug(text: &str) -> String {
     out.trim_matches('-').chars().take(40).collect()
 }
 
-/// Install qmd, create a private index inside the vault, and embed it.
-pub fn ensure_qmd(vault: &Path) -> Value {
-    let Some(npm) = (match ensure_node() {
-        Ok(value) => value,
-        Err(_) => None,
-    }) else {
-        return json!({"status": "skipped", "detail": "npm not found and Node could not be installed"});
-    };
-    if which("qmd").is_none() {
-        let installed = run(&npm, &["install", "-g", "@tobilu/qmd"], None)
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if !installed {
-            return json!({"status": "failed", "detail": "npm install -g @tobilu/qmd failed"});
+/// Put a runnable binary on the durable user PATH (`~/.local/bin`) so the
+/// scheduled job can find it even when it lives elsewhere (distro package,
+/// npm prefix, private Node tarball).
+#[cfg(unix)]
+fn adopt_binary(binary: &Path, name: &str) {
+    let Some(bin) = local_bin() else { return };
+    if binary.parent() == Some(bin.as_path()) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&bin);
+    let dest = bin.join(name);
+    let _ = std::fs::remove_file(&dest);
+    let _ = std::os::unix::fs::symlink(binary, dest);
+}
+
+#[cfg(windows)]
+fn adopt_binary(_binary: &Path, _name: &str) {}
+
+/// Symlink the current node/npm/npx/qmd into `~/.local/bin`.
+fn adopt_runtime() {
+    for name in ["node", "npm", "npx", "qmd"] {
+        if let Some(path) = which(name) {
+            if let Ok(resolved) = path.canonicalize() {
+                adopt_binary(&resolved, name);
+            }
         }
     }
-    let Some(qmd) = which("qmd") else {
-        return json!({"status": "failed", "detail": "qmd not on PATH after install"});
+}
+
+/// Resolve a runnable qmd, installing Node and qmd when needed. Errors carry a
+/// human-readable reason so the caller can report instead of aborting.
+fn install_qmd_path() -> std::result::Result<PathBuf, String> {
+    if let Some(bin) = local_bin() {
+        prepend_path(&bin);
+    }
+    adopt_runtime();
+    if let Some(path) = which("qmd") {
+        if qmd_works(&path) {
+            return Ok(path);
+        }
+    }
+    let npm = ensure_node().ok_or_else(|| "npm not found and Node could not be installed".to_string())?;
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let prefix = home.join(".local");
+    let installed = run(&npm, &["install", "-g", "@tobilu/qmd", "--prefix", &prefix.display().to_string()], None)
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+        || run(&npm, &["install", "-g", "@tobilu/qmd"], None)
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+    if let Some(bin) = local_bin() {
+        prepend_path(&bin);
+    }
+    if !installed {
+        return Err("npm install -g @tobilu/qmd failed".into());
+    }
+    match which("qmd") {
+        Some(path) if qmd_works(&path) => Ok(path),
+        _ => Err("qmd not runnable after install".into()),
+    }
+}
+
+/// Public install-only entry point (`wayfinder deps --install`).
+pub fn install_qmd() -> Value {
+    match install_qmd_path() {
+        Ok(path) => json!({"status": "installed", "path": path.display().to_string()}),
+        Err(detail) => json!({"status": "failed", "detail": detail}),
+    }
+}
+
+/// Install qmd, create a private index inside the vault, and embed it.
+pub fn ensure_qmd(vault: &Path) -> Value {
+    let qmd = match install_qmd_path() {
+        Ok(path) => path,
+        Err(detail) => {
+            let status = if detail.contains("npm not found") { "skipped" } else { "failed" };
+            return json!({"status": status, "detail": detail});
+        }
     };
     let canonical = vault
         .canonicalize()
@@ -242,10 +431,15 @@ pub fn schedule(binary: &Path, vault: &Path) -> Result<Value> {
         })?;
         let plist = home.join(format!("Library/LaunchAgents/com.ozark.{UNIT}.plist"));
         std::fs::create_dir_all(plist.parent().unwrap_or(&home))?;
+        let path_env = format!(
+            "{}:/usr/local/bin:/usr/bin:/bin",
+            home.join(".local/bin").display()
+        );
         let body = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>com.ozark.{UNIT}</string>\n<key>ProgramArguments</key><array><string>{}</string><string>refresh</string><string>--vault</string><string>{}</string></array>\n<key>StartCalendarInterval</key><dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>30</integer></dict>\n<key>RunAtLoad</key><false/>\n</dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>com.ozark.{UNIT}</string>\n<key>ProgramArguments</key><array><string>{}</string><string>refresh</string><string>--vault</string><string>{}</string></array>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>{}</string></dict>\n<key>StartCalendarInterval</key><dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>30</integer></dict>\n<key>RunAtLoad</key><false/>\n</dict></plist>\n",
             binary.display(),
-            vault.display()
+            vault.display(),
+            path_env
         );
         std::fs::write(&plist, body)?;
         let _ = Command::new("launchctl").arg("load").arg(&plist).output();
@@ -259,7 +453,8 @@ pub fn schedule(binary: &Path, vault: &Path) -> Result<Value> {
     std::fs::write(
         unit_dir.join(format!("{UNIT}.service")),
         format!(
-            "[Unit]\nDescription=Wayfinder refresh pass\n\n[Service]\nType=oneshot\nExecStart={} refresh --vault {}\n",
+            "[Unit]\nDescription=Wayfinder refresh pass\n\n[Service]\nType=oneshot\nEnvironment=PATH={}:/usr/local/bin:/usr/bin:/bin\nExecStart={} refresh --vault {}\n",
+            home.join(".local/bin").display(),
             binary.display(),
             vault.display()
         ),

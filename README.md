@@ -4,8 +4,8 @@ Local, cited recall over your own Markdown notes, exposed to the ChatGPT desktop
 
 A question comes back as a passage with a `path:line` citation and a SHA-256 revision, plus a tier (`curated`, `unclassified`, `episodic`) and provenance counts. The model answers from the citation instead of from vibes.
 
-- **Core requirements: none.** SQLite, hashing and crypto are compiled in. No Python, no Node, no runtime installs.
-- **Optional:** `qmd` for semantic hits, a Mnemosyne DB for episodic evidence (read-only). `wayfinder deps --install` sets qmd up when npm exists.
+- **Core requirements: none.** SQLite, hashing and crypto are compiled in. No Python, no daemon.
+- **Installed for you by default:** `qmd` semantic search (with a private Node 20.17+ runtime when none exists — no sudo, no system Node changes), the Obsidian desktop app, and a weekly librarian job that tidies the vault and refreshes the index. Every layer degrades with a printed reason instead of failing the install.
 
 ## Install
 
@@ -15,7 +15,7 @@ A question comes back as a passage with a `path:line` citation and a SHA-256 rev
 curl -fsSL https://raw.githubusercontent.com/nosliwhtes/ozark-wayfinder-mcp/main/scripts/install.sh | sh
 ```
 
-Add `-s sh -s -- --with-qmd` to include semantic search, `--vault /path` to choose a vault, `--no-clients` to skip client wiring. Or clone and run `./scripts/install.sh` to inspect first.
+`--no-qmd` skips semantic search, `--no-clients` skips client wiring, `--vault /path` picks a different vault. Or clone and run `./scripts/install.sh` to inspect first.
 
 **Windows (PowerShell)**
 
@@ -23,13 +23,13 @@ Add `-s sh -s -- --with-qmd` to include semantic search, `--vault /path` to choo
 irm https://raw.githubusercontent.com/nosliwhtes/ozark-wayfinder-mcp/main/scripts/install.ps1 -OutFile install.ps1; ./install.ps1
 ```
 
-`-WithQmd` adds semantic search (installs Node LTS via winget when needed), `-Vault` picks a vault, `-NoClients` skips wiring.
+`-NoQmd` skips semantic search, `-NoClients` skips wiring, `-Vault` picks a vault.
 
-Both installers: download the release binary for your platform, create a starter vault, write a config, add the binary to `PATH`, and register the MCP server with ChatGPT desktop / Codex (`~/.codex/config.toml`) and Claude Desktop when present.
+Both installers: download the release binary for your platform, set up `qmd` (and Node when missing or too old), install Obsidian, create a starter vault in `~/Wayfinder`, write a config, add the binary to `PATH`, schedule the weekly librarian pass (systemd user timer, launchd agent, or Task Scheduler), and register the MCP server with ChatGPT desktop / Codex (`~/.codex/config.toml`) and Claude Desktop when present.
 
 ## Use
 
-Put Markdown in the vault (`~/Wayfinder/curated` by default), restart the app, then ask it something your notes answer. The model calls `recall` and gets citations back.
+Put Markdown anywhere in the vault (`~/Wayfinder` by default), restart the app, then ask it something your notes answer. The model calls `recall` and gets citations back.
 
 ```sh
 wayfinder doctor          # config, vault counts, backend status

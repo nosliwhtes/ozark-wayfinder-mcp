@@ -78,7 +78,8 @@ pub fn create_stack(root: &Path, owner: &str) -> Result<Vec<String>> {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let daily = root.join(format!("01 - Daily Notes/{today}.md"));
     if !daily.exists() {
-        let template = render(include_str!("../templates/stack/daily-note.md"), owner, root);
+        let template = render(include_str!("../templates/stack/daily-note.md"), owner, root)
+            .replace("HH:MM", &chrono::Local::now().format("%H:%M").to_string());
         std::fs::write(&daily, template)?;
         created.push(format!("01 - Daily Notes/{today}.md"));
     }

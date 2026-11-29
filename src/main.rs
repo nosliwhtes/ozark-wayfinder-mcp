@@ -4,7 +4,6 @@ use ozark_wayfinder_mcp::error::{Result, WfError};
 use ozark_wayfinder_mcp::{health, librarian, mcp, obsidian, scaffold, settings, setup};
 use settings::Settings;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const USAGE: &str = "\
 wayfinder — local, cited recall over your Markdown (MCP stdio server)
@@ -22,13 +21,15 @@ USAGE:
                                       stale inbox, broken links, today's daily note
   wayfinder refresh [--vault PATH]    Librarian pass, then re-embed the vault index
                                       (this is what the weekly timer runs)
+  wayfinder open [--vault PATH]       Open the vault in Obsidian
   wayfinder doctor [--json]           Check config, scope, clients and optional backends
   wayfinder deps [--install]          Check required and optional dependencies
   wayfinder print-config              Print MCP client configuration for this machine
   wayfinder version                   Print version
 
 Required: none beyond this binary (SQLite, hashing and crypto are bundled).
-Optional: qmd (semantic search), mnemosyne (episodic memory DB, read-only).
+Default install layers: qmd semantic index (private Node 20.17+ when needed), Obsidian, weekly librarian.
+Optional: mnemosyne (episodic memory DB, read-only).
 ";
 
 fn main() {
@@ -99,6 +100,7 @@ fn run() -> Result<()> {
             println!("config: {}", path.display());
             println!("vault:  {}", settings.vault_root.display());
             apply_layers(&settings.vault_root, layers);
+            println!("\nopen it: wayfinder open");
             print_config(&path);
             print_deps_summary();
             Ok(())
@@ -108,6 +110,7 @@ fn run() -> Result<()> {
             println!("config: {}", path.display());
             println!("vault:  {}", settings.vault_root.display());
             apply_layers(&settings.vault_root, layers);
+            println!("\nopen it: wayfinder open");
             print_deps_summary();
             Ok(())
         }
@@ -145,6 +148,16 @@ fn run() -> Result<()> {
             Ok(())
         }
         "doctor" => doctor(&config_path, json_out),
+        "open" => {
+            let root = vault
+                .map(|path| path.canonicalize().map_err(WfError::Io))
+                .transpose()?
+                .unwrap_or_else(|| settings::load_from(&config_path).map(|s| s.vault_root).unwrap_or_default());
+            let root = if root.is_dir() { root } else { settings::load_from(&config_path)?.vault_root };
+            let via = obsidian::launch(&root)?;
+            println!("opened {} in {via}", root.display());
+            Ok(())
+        }
         "deps" => deps(install, json_out),
         "print-config" => {
             print_config(&config_path);
@@ -182,18 +195,6 @@ struct Layers {
 }
 
 fn apply_layers(root: &Path, layers: Layers) {
-    if layers.obsidian {
-        if setup::obsidian_present() {
-            println!("obsidian: already installed");
-        } else {
-            let result = setup::install_obsidian();
-            println!(
-                "obsidian: {} ({})",
-                result["status"].as_str().unwrap_or("unknown"),
-                result["via"].as_str().or_else(|| result["detail"].as_str()).unwrap_or("")
-            );
-        }
-    }
     if layers.qmd {
         println!("qmd: indexing (first run can take a minute)...");
         let result = setup::ensure_qmd(root);
@@ -205,6 +206,18 @@ fn apply_layers(root: &Path, layers: Layers) {
                 .map(|d| format!(" ({d})"))
                 .unwrap_or_default()
         );
+    }
+    if layers.obsidian {
+        if setup::obsidian_present() {
+            println!("obsidian: already installed");
+        } else {
+            let result = setup::install_obsidian();
+            println!(
+                "obsidian: {} ({})",
+                result["status"].as_str().unwrap_or("unknown"),
+                result["via"].as_str().or_else(|| result["detail"].as_str()).unwrap_or("")
+            );
+        }
     }
     if layers.schedule {
         let Ok(binary) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
@@ -348,9 +361,9 @@ fn print_config(config_path: &Path) {
 }
 
 fn print_deps_summary() {
-    println!("\nDependencies: core server needs none.");
-    println!("Optional: qmd for semantic recall, mnemosyne DB for episodic evidence.");
-    println!("Run `wayfinder deps` for status, `wayfinder deps --install` to install qmd when npm exists.");
+    println!("\nCore server: no runtime dependencies.");
+    println!("Default layers: qmd semantic index (Node 20.17+ installed privately if needed), Obsidian, weekly librarian.");
+    println!("Run `wayfinder deps` for status, `wayfinder deps --install` to repair qmd.");
 }
 
 fn which(binary: &str) -> Option<PathBuf> {
@@ -368,23 +381,13 @@ fn deps(install: bool, json_out: bool) -> Result<()> {
     let mut qmd_status = if qmd.is_some() { "installed" } else { "missing" };
     let mut qmd_detail = String::new();
     if install && qmd.is_none() {
-        match &npm {
-            Some(npm_path) => {
-                eprintln!("installing qmd via npm (this can take a minute)...");
-                let output = Command::new(npm_path)
-                    .args(["install", "-g", "@tobilu/qmd"])
-                    .output()?;
-                if output.status.success() {
-                    qmd_status = "installed";
-                } else {
-                    qmd_status = "install_failed";
-                    qmd_detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                }
-            }
-            None => {
-                qmd_status = "install_failed";
-                qmd_detail = "npm not found — install Node.js 18+ first".into();
-            }
+        eprintln!("installing qmd (private Node bootstrap, no sudo, can take a minute)...");
+        let outcome = setup::install_qmd();
+        if outcome["status"].as_str() == Some("installed") {
+            qmd_status = "installed";
+        } else {
+            qmd_status = "install_failed";
+            qmd_detail = outcome["detail"].as_str().unwrap_or("qmd install failed").to_string();
         }
     }
     let report = serde_json::json!({
