@@ -25,7 +25,7 @@ irm https://raw.githubusercontent.com/nosliwhtes/ozark-wayfinder-mcp/main/script
 
 `-NoQmd` skips semantic search, `-NoClients` skips wiring, `-Vault` picks a vault.
 
-Both installers: download the release binary for your platform, set up `qmd` (and Node when missing or too old), install Obsidian, create a starter vault in `~/Wayfinder`, write a config, add the binary to `PATH`, schedule the weekly librarian pass (systemd user timer, launchd agent, or Task Scheduler), and register the MCP server with ChatGPT desktop / Codex (`~/.codex/config.toml`) and Claude Desktop when present.
+Both installers: download the release binary for your platform, set up `qmd` (and Node when missing or too old), install Obsidian, create a starter vault in `~/Wayfinder`, write a config, add the binary to `PATH`, schedule the weekly librarian pass (systemd user timer, launchd agent, or Task Scheduler), and register the MCP server with ChatGPT desktop / Codex (`~/.codex/config.toml`) and Claude Desktop when present. The vault starts as an empty scaffold built from `templates/stack` — no example notes, so everything in it is yours.
 
 ## Use
 

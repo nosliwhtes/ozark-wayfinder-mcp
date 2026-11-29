@@ -62,9 +62,11 @@ jobs:
         run: |
           set -euo pipefail
           B=target/${{ matrix.target }}/release/wayfinder
+          TH=$(mktemp -d)
+          HOME=$TH $B init --no-qmd --no-obsidian --no-schedule
+          HOME=$TH $B doctor
           $B --version
-          HOME=$(mktemp -d) $B doctor
-          TESTBIN=$(ls target/${{ matrix.target }}/debug/deps/ozark_wayfinder_mcp-* | head -1)
+          TESTBIN=$(ls target/${{ matrix.target }}/release/deps/ozark_wayfinder_mcp-* | head -1)
           RUST_BACKTRACE=1 "$TESTBIN" --test-threads=1 --nocapture
 
       - name: Package (unix)
