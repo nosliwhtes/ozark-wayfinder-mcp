@@ -210,6 +210,26 @@ fn slug(text: &str) -> String {
     out.trim_matches('-').chars().take(40).collect()
 }
 
+fn short_hash(path: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    format!("{:08x}", hasher.finish() as u32)
+}
+
+/// Where an existing qmd collection points, if it exists at all. `None` also
+/// covers qmd failing to answer, in which case the caller tries to add.
+fn collection_path(qmd: &Path, cwd: &Path, name: &str) -> Option<PathBuf> {
+    let show = run(qmd, &["collection", "show", name], Some(cwd)).ok()?;
+    if !show.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&show.stdout);
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("Path:"))
+        .map(|path| PathBuf::from(path.trim()))
+}
+
 /// Put a runnable binary on the durable user PATH (`~/.local/bin`) so the
 /// scheduled job can find it even when it lives elsewhere (distro package,
 /// npm prefix, private Node tarball).
@@ -293,27 +313,43 @@ pub fn ensure_qmd(vault: &Path) -> Value {
         .canonicalize()
         .unwrap_or_else(|_| vault.to_path_buf());
     let name = slug(&vault.file_name().unwrap_or_default().to_string_lossy());
-    let name = if name.is_empty() { "brain".to_string() } else { name };
+    let base = if name.is_empty() { "brain".to_string() } else { name };
     // A prior run (or another vault with the same folder name) can leave a
-    // collection pointing somewhere else; drop it so the index stays true.
+    // collection pointing somewhere else. Rather than remove it (qmd can
+    // segfault on remove under an old Node and leave the name busy), fall
+    // through to a path-suffixed name so every vault owns a distinct index.
+    let mut name = base.clone();
     let mut already = false;
-    if let Ok(show) = run(&qmd, &["collection", "show", &name], Some(&canonical)) {
-        let text = String::from_utf8_lossy(&show.stdout).to_string();
-        let current = text
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("Path:"))
-            .map(|path| PathBuf::from(path.trim()));
-        if current.as_deref() == Some(canonical.as_path()) {
+    if let Some(current) = collection_path(&qmd, &canonical, &name) {
+        if current == canonical {
             already = true;
         } else {
-            let _ = run(&qmd, &["collection", "remove", &name], Some(&canonical));
+            let suffix = short_hash(&canonical);
+            for attempt in 0..10 {
+                name = if attempt == 0 {
+                    format!("{base}-{suffix}")
+                } else {
+                    format!("{base}-{suffix}-{attempt}")
+                };
+                match collection_path(&qmd, &canonical, &name) {
+                    None => break,
+                    Some(path) if path == canonical => {
+                        already = true;
+                        break;
+                    }
+                    Some(_) => continue,
+                }
+            }
         }
     }
     let root = canonical.display().to_string();
     let added = already
         || run(&qmd, &["collection", "add", &root, "--name", &name], Some(&canonical))
             .map(|o| o.status.success())
-            .unwrap_or(false);
+            .unwrap_or(false)
+        // qmd can crash on exit after writing the collection (seen under an
+        // old Node: segfault, exit 139, collection nonetheless registered).
+        || collection_path(&qmd, &canonical, &name).as_deref() == Some(canonical.as_path());
     if !added {
         return json!({"status": "collection_failed", "collection": name});
     }

@@ -1,6 +1,6 @@
 [package]
 name = "ozark-wayfinder-mcp"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.74"
 description = "Local, cited recall over your own Markdown as an MCP server for ChatGPT desktop, Codex and Claude Desktop. Installs qmd semantic search, Obsidian and a weekly librarian; no Python."

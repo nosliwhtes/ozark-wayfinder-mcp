@@ -137,6 +137,9 @@ install_node_pkg() {
 if [ "$WITH_QMD" -eq 1 ]; then
   export PATH="$BIN_DIR:$HOME/.local/bin:$PATH"
   if command -v qmd >/dev/null 2>&1 && qmd --version >/dev/null 2>&1; then
+    # qmd on this box may be shadowed by an old distro Node; give it a
+    # private runtime rather than trusting a version string that boots.
+    if ! node_ok; then install_node_tarball || say "warning: Node 20.17+ bootstrap failed"; fi
     say "qmd already installed"
   else
     if ! node_ok; then
@@ -159,7 +162,9 @@ if [ "$WITH_QMD" -eq 1 ]; then
 fi
 
 say "creating vault at $VAULT"
-INIT_LOG=$("$BIN_DIR/wayfinder" init --vault "$VAULT" 2>&1) || true
+INIT_ARGS=(init --vault "$VAULT")
+[ "$WITH_QMD" -eq 1 ] && INIT_ARGS+=(--qmd) || INIT_ARGS+=(--no-qmd)
+INIT_LOG=$("$BIN_DIR/wayfinder" "${INIT_ARGS[@]}" 2>&1) || true
 if [ -n "$INIT_LOG" ]; then
   printf '%s\n' "$INIT_LOG" | grep -E '^(qmd|obsidian|schedule): ' || true
 fi
