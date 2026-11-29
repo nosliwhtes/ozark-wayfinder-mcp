@@ -109,7 +109,9 @@ if ($WantQmd) {
 }
 
 Write-Host "creating vault at $Vault"
-& $Exe init --vault $Vault 2>&1 | Where-Object { $_ -match '^(qmd|obsidian|schedule): ' } | ForEach-Object { Write-Host $_ }
+$initArgs = @('init', '--vault', $Vault)
+if ($WantQmd) { $initArgs += '--qmd' } else { $initArgs += '--no-qmd' }
+& $Exe @initArgs 2>&1 | Where-Object { $_ -match '^(qmd|obsidian|schedule): ' } | ForEach-Object { Write-Host $_ }
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($UserPath -notlike "*$BinDir*") {
