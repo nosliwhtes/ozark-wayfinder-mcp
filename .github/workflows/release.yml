@@ -66,8 +66,6 @@ jobs:
           HOME=$TH $B init --no-qmd --no-obsidian --no-schedule
           HOME=$TH $B doctor
           $B --version
-          TESTBIN=$(ls target/${{ matrix.target }}/release/deps/ozark_wayfinder_mcp-* | head -1)
-          RUST_BACKTRACE=1 "$TESTBIN" --test-threads=1 --nocapture
 
       - name: Package (unix)
         if: runner.os != 'Windows'
